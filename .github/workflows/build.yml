@@ -1,0 +1,55 @@
+name: Build XIAO ESP32S3 Sense firmware
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/build.yml']
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Quellcode holen
+        run: git clone --depth 1 https://github.com/s60sc/ESP32-CAM_MJPEG2SD.git ESP32-CAM_MJPEG2SD
+
+      - name: Einstellungen fuer XIAO ESP32S3 Sense setzen
+        working-directory: ESP32-CAM_MJPEG2SD
+        run: |
+          H=ESP32-CAM_MJPEG2SD.h
+          sed -i -E 's|^#define CAMERA_MODEL_ESP32_S3_CAM[[:space:]]*$|//#define CAMERA_MODEL_ESP32_S3_CAM|' $H
+          sed -i -E 's|^//#define CAMERA_MODEL_XIAO_ESP32S3[[:space:]]*$|#define CAMERA_MODEL_XIAO_ESP32S3|' $H
+          sed -i -E 's|^#define INCLUDE_AUDIO false|#define INCLUDE_AUDIO true|' $H
+          grep -nE '^#define (CAMERA_MODEL_|INCLUDE_AUDIO)' $H
+          test "$(grep -cE '^#define CAMERA_MODEL_XIAO_ESP32S3' $H)" = 1
+          test "$(grep -cE '^#define CAMERA_MODEL_ESP32_S3_CAM' $H)" = 0
+          test "$(grep -cE '^#define INCLUDE_AUDIO true' $H)" = 1
+
+      - name: Arduino CLI einrichten
+        uses: arduino/setup-arduino-cli@v2
+
+      - name: ESP32-Core installieren
+        run: |
+          URL=https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          arduino-cli core update-index --additional-urls $URL
+          arduino-cli core install esp32:esp32 --additional-urls $URL
+          arduino-cli core list
+
+      - name: Kompilieren
+        run: |
+          arduino-cli compile \
+            --fqbn esp32:esp32:XIAO_ESP32S3:PSRAM=opi,PartitionScheme=default_8MB,CDCOnBoot=cdc \
+            --export-binaries ESP32-CAM_MJPEG2SD
+          find ESP32-CAM_MJPEG2SD/build -name '*.bin' -exec ls -l {} \;
+
+      - name: Release mit fertiger Datei anlegen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          F=$(find ESP32-CAM_MJPEG2SD/build -name '*.merged.bin' | head -n 1)
+          test -n "$F"
+          cp "$F" xiao-esp32s3-sense-cam.merged.bin
+          gh release create "fw-${{ github.run_number }}" xiao-esp32s3-sense-cam.merged.bin \
+            --repo "${{ github.repository }}" \
+            --title "Firmware ${{ github.run_number }}" \
+            --notes "XIAO ESP32S3 Sense, ab Adresse 0x0 flashen (Merged-Datei)."
